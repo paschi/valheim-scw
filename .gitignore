@@ -1,0 +1,12 @@
+# OpenTofu
+.terraform/
+*.tfstate
+*.tfstate.backup
+
+# Secrets
+terraform.tfvars
+*.auto.tfvars
+pipeline.auto.tfvars
+
+# IDE
+.idea/

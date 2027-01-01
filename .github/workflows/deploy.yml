@@ -1,0 +1,96 @@
+name: "Deploy"
+
+on:
+  workflow_dispatch:
+    inputs:
+      disable_notifications:
+        description: "Disable Discord notifications"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: valheim-scw
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: "Deploy server"
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Send Discord notification on workflow start
+        if: ${{ !inputs.disable_notifications }}
+        uses: Ilshidur/action-discord@master
+        with:
+          args: |
+            **Valheim** server is now **starting up**. :shield:
+            Please wait a few minutes. :hourglass:
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+      - name: Checkout
+        uses: actions/checkout@v6
+      - name: Setup OpenTofu
+        uses: opentofu/setup-opentofu@v2
+      - name: Setup OpenTofu Variables
+        run: |-
+          cat > pipeline.auto.tfvars <<EOF
+          scaleway_access_key    = "${{ secrets.SCW_ACCESS_KEY }}"
+          scaleway_secret_key    = "${{ secrets.SCW_SECRET_KEY }}"
+          scaleway_project_id    = "${{ secrets.SCW_PROJECT_ID }}"
+          scaleway_region        = "${{ secrets.SCW_REGION }}"
+          scaleway_zone          = "${{ secrets.SCW_ZONE }}"
+          server_name            = "${{ secrets.VALHEIM_SERVER_NAME }}"
+          world_name             = "${{ secrets.VALHEIM_WORLD_NAME }}"
+          server_password        = "${{ secrets.VALHEIM_SERVER_PASSWORD }}"
+          adminlist_ids          = "${{ secrets.VALHEIM_ADMINLIST_IDS }}"
+          server_args            = "${{ secrets.VALHEIM_SERVER_ARGS }}"
+          backup_access_key      = "${{ secrets.BACKUP_ACCESS_KEY }}"
+          backup_secret_key      = "${{ secrets.BACKUP_SECRET_KEY }}"
+          backup_bucket          = "${{ secrets.BACKUP_BUCKET }}"
+          backup_region          = "${{ secrets.BACKUP_REGION }}"
+          backup_endpoint        = "${{ secrets.BACKUP_ENDPOINT }}"
+          EOF
+      - name: OpenTofu Init
+        run: >
+          tofu init
+          -backend-config="access_key=${{ secrets.STATE_ACCESS_KEY }}"
+          -backend-config="secret_key=${{ secrets.STATE_SECRET_KEY }}"
+          -backend-config="bucket=${{ secrets.STATE_BUCKET }}"
+          -backend-config="region=${{ secrets.STATE_REGION }}"
+          -backend-config="endpoint=${{ secrets.STATE_ENDPOINT }}"
+      - name: OpenTofu Plan
+        run: tofu plan -input=false
+      - name: OpenTofu Apply
+        id: apply
+        run: |
+          tofu apply -auto-approve -input=false
+          echo "ip_address=$(tofu output -raw valheim_server_ip_address)" >> $GITHUB_OUTPUT
+      - name: Send Discord notification on success
+        if: ${{ success() && !inputs.disable_notifications }}
+        uses: Ilshidur/action-discord@master
+        with:
+          args: |
+            **Valheim** server is **up**. :shield:
+            It may take a few minutes until it is available in-game.
+            To connect, open Valheim, go to _Join Game_ and enter:
+            ```
+            ${{ steps.apply.outputs.ip_address }}
+            ```
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+      - name: Send Discord notification on failure
+        if: ${{ failure() && !inputs.disable_notifications }}
+        uses: Ilshidur/action-discord@master
+        with:
+          args: |
+            **Valheim** server **failed to start**. :warning:
+            Please check build logs for details.
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
